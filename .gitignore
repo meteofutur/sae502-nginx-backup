@@ -1,0 +1,9 @@
+*.retry
+__pycache__/
+.venv/
+venvs/
+*.key
+*.pem
+id_ed25519
+id_ed25519.pub
+.vault_pass
