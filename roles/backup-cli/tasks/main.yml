@@ -1,0 +1,33 @@
+---
+- name: Générer une clé SSH dédiée aux sauvegardes sur web01
+  ansible.builtin.command: ssh-keygen -t ed25519 -N "" -f /root/.ssh/id_bkp
+  args:
+    creates: /root/.ssh/id_bkp
+
+- name: Récupérer la clé publique de sauvegarde
+  ansible.builtin.slurp:
+    src: /root/.ssh/id_bkp.pub
+  register: bkp_pub_key
+
+- name: Autoriser la clé publique sur le serveur bkp01
+  ansible.posix.authorized_key:
+    user: "{{ backup_user }}"
+    key: "{{ bkp_pub_key.content | b64decode }}"
+    state: present
+  delegate_to: bkp01
+
+- name: Déployer le script de sauvegarde tar + rsync
+  ansible.builtin.template:
+    src: backup.sh.j2
+    dest: /usr/local/bin/backup_web01.sh
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Planifier l'exécution quotidienne de la sauvegarde
+  ansible.builtin.cron:
+    name: "Sauvegarde quotidienne web01 vers bkp01"
+    minute: "{{ backup_cron_minute }}"
+    hour: "{{ backup_cron_hour }}"
+    user: root
+    job: "/usr/local/bin/backup_web01.sh >> /var/log/backup_web01.log 2>&1"
