@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DATE=$(date +%Y-%m-%d_%H-%M-%S)
+TMP_ARCHIVE="/tmp/web01-${DATE}.tar.gz"
+
+# Création de l'archive (site web + configuration Nginx)
+tar -czf "${TMP_ARCHIVE}" {{ nginx_site_dir }} /etc/nginx/sites-available/sae502.conf
+
+# Transfert chiffré vers bkp01 via rsync sur SSH
+rsync -az -e "ssh -i /root/.ssh/id_bkp -o StrictHostKeyChecking=no" \
+  "${TMP_ARCHIVE}" \
+  {{ backup_user }}@{{ backup_host }}:{{ backup_dir }}/
+
+# Nettoyage local
+rm -f "${TMP_ARCHIVE}"
