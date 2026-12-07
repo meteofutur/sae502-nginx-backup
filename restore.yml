@@ -1,0 +1,42 @@
+---
+- name: Restauration de la dernière sauvegarde sur web01
+  hosts: web
+  become: true
+  vars:
+    restore_tmp_dir: "/tmp/sae502_restore"
+  tasks:
+    - name: Créer le dossier temporaire de restauration
+      ansible.builtin.file:
+        path: "{{ restore_tmp_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Récupérer le nom de la dernière archive sur bkp01
+      ansible.builtin.command: >
+        ssh -i /root/.ssh/id_bkp -o StrictHostKeyChecking=no
+        {{ backup_user }}@{{ backup_host }}
+        "ls -1t {{ backup_dir }}/web01-*.tar.gz | head -n 1"
+      register: latest_archive
+      changed_when: false
+
+    - name: Télécharger la dernière archive depuis bkp01
+      ansible.builtin.command: >
+        rsync -az -e "ssh -i /root/.ssh/id_bkp -o StrictHostKeyChecking=no"
+        {{ backup_user }}@{{ backup_host }}:{{ latest_archive.stdout }}
+        {{ restore_tmp_dir }}/latest.tar.gz
+      changed_when: true
+
+    - name: Extraire l'archive dans le répertoire web
+      ansible.builtin.unarchive:
+        src: "{{ restore_tmp_dir }}/latest.tar.gz"
+        dest: "/"
+        remote_src: true
+
+    - name: Tester la configuration Nginx et recharger le service
+      ansible.builtin.shell: nginx -t && service nginx reload
+      changed_when: true
+
+    - name: Nettoyer le dossier temporaire
+      ansible.builtin.file:
+        path: "{{ restore_tmp_dir }}"
+        state: absent
