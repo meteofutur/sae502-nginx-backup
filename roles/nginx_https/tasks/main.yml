@@ -1,0 +1,60 @@
+---
+- name: Installer Nginx et OpenSSL
+  ansible.builtin.apt:
+    name:
+      - nginx
+      - openssl
+    state: present
+
+- name: Créer le répertoire du site web
+  ansible.builtin.file:
+    path: "{{ nginx_site_dir }}"
+    state: directory
+    owner: www-data
+    group: www-data
+    mode: "0755"
+
+- name: Déployer la page d'accueil HTML
+  ansible.builtin.copy:
+    dest: "{{ nginx_site_dir }}/index.html"
+    owner: www-data
+    group: www-data
+    mode: "0644"
+    content: |
+      <!DOCTYPE html>
+      <html lang="fr">
+      <head><meta charset="UTF-8"><title>SAÉ 5.02 - Nginx HTTPS</title></head>
+      <body>
+        <h1>Déploiement SAÉ 5.02 opérationnel</h1>
+        <p>Serveur Nginx sécurisé en HTTPS avec sauvegarde automatisée.</p>
+      </body>
+      </html>
+
+- name: Générer un certificat SSL auto-signé (idempotent)
+  ansible.builtin.command: >
+    openssl req -x509 -nodes -days {{ ssl_days }} -newkey rsa:2048
+    -keyout {{ ssl_key_path }} -out {{ ssl_cert_path }}
+    -subj "/C=FR/ST=Auvergne/L=Moulins/O=IUT/CN=web01.sae502.local"
+  args:
+    creates: "{{ ssl_cert_path }}"
+
+- name: Déployer la configuration Nginx (vhost HTTPS + redirection HTTP)
+  ansible.builtin.template:
+    src: sae502.conf.j2
+    dest: /etc/nginx/sites-available/sae502.conf
+    mode: "0644"
+
+- name: Activer le site sae502 et désactiver le site par défaut
+  ansible.builtin.file:
+    src: /etc/nginx/sites-available/sae502.conf
+    dest: /etc/nginx/sites-enabled/sae502.conf
+    state: link
+
+- name: Supprimer le vhost par défaut de Nginx
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+
+- name: Vérifier la configuration et démarrer/recharger Nginx
+  ansible.builtin.shell: nginx -t && (service nginx reload || service nginx start)
+  changed_when: true
