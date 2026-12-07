@@ -1,0 +1,24 @@
+---
+- name: Mettre à jour le cache apt et installer les paquets de base
+  ansible.builtin.apt:
+    name:
+      - sudo
+      - curl
+      - rsync
+      - cron
+      - openssh-server
+    state: present
+    update_cache: true
+
+- name: Durcir la configuration SSH (interdire root et mot de passe)
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: "{{ item.regexp }}"
+    line: "{{ item.line }}"
+  loop:
+    - { regexp: '^#?PermitRootLogin', line: 'PermitRootLogin no' }
+    - { regexp: '^#?PasswordAuthentication', line: 'PasswordAuthentication no' }
+
+- name: Recharger le service SSH
+  ansible.builtin.shell: service ssh reload || service ssh start
+  changed_when: false
