@@ -1,0 +1,37 @@
+---
+- name: Installer MariaDB Server et le connecteur Python
+  ansible.builtin.apt:
+    name:
+      - mariadb-server
+      - python3-pymysql
+    state: present
+
+- name: Autoriser les connexions réseau sur MariaDB (0.0.0.0)
+  ansible.builtin.lineinfile:
+    path: /etc/mysql/mariadb.conf.d/50-server.cnf
+    regexp: '^bind-address\s*='
+    line: 'bind-address = 0.0.0.0'
+
+- name: Démarrer/redémarrer le service MariaDB
+  ansible.builtin.shell: service mariadb restart || service mariadb start
+  changed_when: false
+
+- name: Créer la base de données, l'utilisateur et la table d'événements
+  ansible.builtin.command: >
+    mariadb -e "
+    CREATE DATABASE IF NOT EXISTS {{ db_name }} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+    CREATE USER IF NOT EXISTS '{{ db_user }}'@'%' IDENTIFIED BY '{{ db_password }}';
+    GRANT ALL PRIVILEGES ON {{ db_name }}.* TO '{{ db_user }}'@'%';
+    FLUSH PRIVILEGES;
+    USE {{ db_name }};
+    CREATE TABLE IF NOT EXISTS journal_events (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      auteur VARCHAR(100) NOT NULL,
+      message TEXT NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+    INSERT INTO journal_events (auteur, message)
+    SELECT 'Système', 'Déploiement initial SAÉ 5.02 opérationnel'
+    WHERE NOT EXISTS (SELECT 1 FROM journal_events);
+    "
+  changed_when: true
