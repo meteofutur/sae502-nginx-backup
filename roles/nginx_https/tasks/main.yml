@@ -1,10 +1,24 @@
 ---
-- name: Installer Nginx et OpenSSL
+- name: Installer Nginx, OpenSSL et PHP-FPM avec support MySQL
   ansible.builtin.apt:
     name:
       - nginx
       - openssl
+      - php-fpm
+      - php-mysql
     state: present
+
+- name: Configurer PHP-FPM en écoute TCP 127.0.0.1:9000
+  ansible.builtin.shell: |
+    sed -i 's|^listen = .*|listen = 127.0.0.1:9000|' /etc/php/*/fpm/pool.d/www.conf
+  changed_when: true
+
+- name: Démarrer ou recharger PHP-FPM
+  ansible.builtin.shell: |
+    for svc in /etc/init.d/php*-fpm; do
+      [ -x "$svc" ] && service "$(basename "$svc")" restart
+    done
+  changed_when: true
 
 - name: Créer le répertoire du site web
   ansible.builtin.file:
@@ -14,21 +28,13 @@
     group: www-data
     mode: "0755"
 
-- name: Déployer la page d'accueil HTML
-  ansible.builtin.copy:
-    dest: "{{ nginx_site_dir }}/index.html"
+- name: Déployer l'application dynamique PHP connectée à MariaDB
+  ansible.builtin.template:
+    src: index.php.j2
+    dest: "{{ nginx_site_dir }}/index.php"
     owner: www-data
     group: www-data
     mode: "0644"
-    content: |
-      <!DOCTYPE html>
-      <html lang="fr">
-      <head><meta charset="UTF-8"><title>SAÉ 5.02 - Nginx HTTPS</title></head>
-      <body>
-        <h1>Déploiement SAÉ 5.02 opérationnel</h1>
-        <p>Serveur Nginx sécurisé en HTTPS avec sauvegarde automatisée.</p>
-      </body>
-      </html>
 
 - name: Générer un certificat SSL auto-signé (idempotent)
   ansible.builtin.command: >
@@ -38,13 +44,13 @@
   args:
     creates: "{{ ssl_cert_path }}"
 
-- name: Déployer la configuration Nginx (vhost HTTPS + redirection HTTP)
+- name: Déployer la configuration Nginx (vhost HTTPS + PHP-FPM + redirection HTTP)
   ansible.builtin.template:
     src: sae502.conf.j2
     dest: /etc/nginx/sites-available/sae502.conf
     mode: "0644"
 
-- name: Activer le site sae502 et désactiver le site par défaut
+- name: Activer le site sae502
   ansible.builtin.file:
     src: /etc/nginx/sites-available/sae502.conf
     dest: /etc/nginx/sites-enabled/sae502.conf
