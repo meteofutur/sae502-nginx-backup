@@ -1,16 +1,33 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-DATE=$(date +%Y-%m-%d_%H-%M-%S)
-TMP_ARCHIVE="/tmp/web01-${DATE}.tar.gz"
+# Permet de passer une date/nom de snapshot en paramètre ou utilise la date courante
+SNAPSHOT_NAME="${1:-$(date +%Y-%m-%d_%H-%M-%S)}"
+STAGE_DIR="/tmp/sae502_stage_${SNAPSHOT_NAME}"
+SSH_CMD="ssh -i /root/.ssh/id_bkp -o StrictHostKeyChecking=no"
 
-# Création de l'archive (site web + configuration Nginx)
-tar -czf "${TMP_ARCHIVE}" {{ nginx_site_dir }} /etc/nginx/sites-available/sae502.conf
+mkdir -p "${STAGE_DIR}/www" "${STAGE_DIR}/nginx" "${STAGE_DIR}/db"
 
-# Transfert chiffré vers bkp01 via rsync sur SSH
-rsync -az -e "ssh -i /root/.ssh/id_bkp -o StrictHostKeyChecking=no" \
-  "${TMP_ARCHIVE}" \
-  {{ backup_user }}@{{ backup_host }}:{{ backup_dir }}/
+# 1. Copie des fichiers du site web et de la configuration Nginx
+rsync -a "{{ nginx_site_dir }}/" "${STAGE_DIR}/www/"
+cp /etc/nginx/sites-available/sae502.conf "${STAGE_DIR}/nginx/sae502.conf"
 
-# Nettoyage local
-rm -f "${TMP_ARCHIVE}"
+# 2. Export cohérent de la base MariaDB depuis db01
+mysqldump -h "{{ db_host }}" -u "{{ db_user }}" -p'{{ db_password }}' \
+  --single-transaction "{{ db_name }}" > "${STAGE_DIR}/db/sae502_db.sql"
+
+# 3. Transfert incrémental via rsync --link-dest (liens durs sur le snapshot précédent)
+rsync -az --delete \
+  --link-dest="{{ backup_dir }}/latest" \
+  -e "${SSH_CMD}" \
+  "${STAGE_DIR}/" \
+  "{{ backup_user }}@{{ backup_host }}:{{ backup_dir }}/snapshots/${SNAPSHOT_NAME}/"
+
+# 4. Mise à jour du lien symbolique 'latest' sur bkp01
+${SSH_CMD} "{{ backup_user }}@{{ backup_host }}" \
+  "ln -sfn {{ backup_dir }}/snapshots/${SNAPSHOT_NAME} {{ backup_dir }}/latest"
+
+# 5. Suppression du dossier temporaire local après transfert
+rm -rf "${STAGE_DIR}"
+
+echo "Snapshot incrémental créé : ${SNAPSHOT_NAME}"
