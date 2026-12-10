@@ -1,5 +1,5 @@
 ---
-- name: Mettre à jour le cache apt et installer les paquets de base
+- name: Mettre à jour le cache apt et installer les paquets de base et Fail2ban
   ansible.builtin.apt:
     name:
       - sudo
@@ -7,8 +7,25 @@
       - rsync
       - cron
       - openssh-server
+      - rsyslog
+      - fail2ban
     state: present
     update_cache: true
+
+- name: Créer le compte d'administration user-ansible avec accès sudo
+  ansible.builtin.user:
+    name: user-ansible
+    shell: /bin/bash
+    groups: sudo
+    append: true
+    create_home: true
+    state: present
+
+- name: Autoriser sudo sans mot de passe pour user-ansible
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/user-ansible
+    content: "user-ansible ALL=(ALL) NOPASSWD:ALL\n"
+    mode: "0440"
 
 - name: Durcir la configuration SSH (interdire root et mot de passe)
   ansible.builtin.lineinfile:
@@ -19,6 +36,26 @@
     - { regexp: '^#?PermitRootLogin', line: 'PermitRootLogin no' }
     - { regexp: '^#?PasswordAuthentication', line: 'PasswordAuthentication no' }
 
-- name: Recharger le service SSH
-  ansible.builtin.shell: service ssh reload || service ssh start
+- name: Configurer Fail2ban pour Docker (backend polling + hostsdeny)
+  ansible.builtin.copy:
+    dest: /etc/fail2ban/jail.local
+    mode: "0644"
+    content: |
+      [DEFAULT]
+      bantime  = 600
+      findtime = 600
+      maxretry = 3
+      backend  = polling
+      banaction = hostsdeny
+
+      [sshd]
+      enabled = true
+      port    = ssh
+      logpath = /var/log/auth.log
+
+- name: Démarrer/recharger SSH, rsyslog et Fail2ban
+  ansible.builtin.shell: |
+    service rsyslog restart || service rsyslog start
+    service ssh reload || service ssh start
+    service fail2ban restart || service fail2ban start
   changed_when: false
