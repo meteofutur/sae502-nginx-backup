@@ -2,6 +2,12 @@
 # Réseau et hôtes
 web_host: "172.25.0.3"
 backup_host: "172.25.0.4"
+db_host: "172.25.0.5"
+
+# Base de données MariaDB
+db_name: "sae502_db"
+db_user: "sae502_user"
+db_password: "{{ vault_db_password | default('Sae502_DbPass!2026') }}"
 
 # Configuration Nginx & HTTPS
 nginx_http_port: 80
@@ -11,7 +17,7 @@ ssl_cert_path: "/etc/ssl/certs/sae502.crt"
 ssl_key_path: "/etc/ssl/private/sae502.key"
 ssl_days: 365
 
-# Configuration Sauvegarde
+# Configuration Sauvegarde incrémentale
 backup_user: "bkp-user"
 backup_dir: "/srv/backups/web01"
 backup_retention_days: 7
