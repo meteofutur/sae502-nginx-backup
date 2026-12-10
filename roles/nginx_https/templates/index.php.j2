@@ -1,0 +1,65 @@
+<?php
+$dsn = "mysql:host={{ db_host }};dbname={{ db_name }};charset=utf8mb4";
+$pdo = new PDO($dsn, "{{ db_user }}", "{{ db_password }}", [
+    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION
+]);
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!empty($_POST['auteur']) && !empty($_POST['message'])) {
+        $stmt = $pdo->prepare("INSERT INTO journal_events (auteur, message) VALUES (?, ?)");
+        $stmt->execute([trim($_POST['auteur']), trim($_POST['message'])]);
+    } elseif (!empty($_POST['delete_id'])) {
+        $stmt = $pdo->prepare("DELETE FROM journal_events WHERE id = ?");
+        $stmt->execute([(int)$_POST['delete_id']]);
+    }
+    header("Location: /");
+    exit;
+}
+
+$events = $pdo->query("SELECT * FROM journal_events ORDER BY id DESC")->fetchAll(PDO::FETCH_ASSOC);
+?>
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <title>SAÉ 5.02 — Journal d'exploitation (Nginx HTTPS + MariaDB)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 820px; margin: 2rem auto; padding: 0 1rem; color: #1e293b; }
+    h1 { color: #0f172a; border-bottom: 2px solid #0284c7; padding-bottom: .5rem; }
+    form.add { display: flex; gap: .5rem; margin-bottom: 1.5rem; }
+    input { padding: .5rem; border: 1px solid #cbd5e1; border-radius: 4px; }
+    button { padding: .5rem 1rem; background: #0284c7; color: #fff; border: none; border-radius: 4px; cursor: pointer; }
+    button.del { background: #dc2626; padding: .25rem .6rem; font-size: .85rem; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border: 1px solid #e2e8f0; padding: .6rem; text-align: left; }
+    th { background: #f1f5f9; }
+  </style>
+</head>
+<body>
+  <h1>SAÉ 5.02 — Journal d'exploitation (Nginx HTTPS + MariaDB)</h1>
+  <form class="add" method="post">
+    <input type="text" name="auteur" placeholder="Auteur (ex: Admin)" required>
+    <input type="text" name="message" placeholder="Action / Événement..." style="flex:1" required>
+    <button type="submit">Ajouter en base</button>
+  </form>
+  <table>
+    <thead><tr><th>ID</th><th>Date</th><th>Auteur</th><th>Événement</th><th>Action</th></tr></thead>
+    <tbody>
+      <?php foreach ($events as $e): ?>
+      <tr>
+        <td><?= (int)$e['id'] ?></td>
+        <td><?= htmlspecialchars($e['created_at']) ?></td>
+        <td><?= htmlspecialchars($e['auteur']) ?></td>
+        <td><?= htmlspecialchars($e['message']) ?></td>
+        <td>
+          <form method="post" style="margin:0">
+            <input type="hidden" name="delete_id" value="<?= (int)$e['id'] ?>">
+            <button class="del" type="submit">Supprimer</button>
+          </form>
+        </td>
+      </tr>
+      <?php endforeach; ?>
+    </tbody>
+  </table>
+</body>
+</html>
