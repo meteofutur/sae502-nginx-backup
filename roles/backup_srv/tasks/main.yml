@@ -6,13 +6,16 @@
     create_home: true
     state: present
 
-- name: Créer le répertoire de stockage des sauvegardes
+- name: Créer le répertoire racine et le dossier des snapshots incrémentaux
   ansible.builtin.file:
-    path: "{{ backup_dir }}"
+    path: "{{ item }}"
     state: directory
     owner: "{{ backup_user }}"
     group: "{{ backup_user }}"
     mode: "0750"
+  loop:
+    - "{{ backup_dir }}"
+    - "{{ backup_dir }}/snapshots"
 
 - name: Créer le dossier .ssh pour l'utilisateur de sauvegarde
   ansible.builtin.file:
@@ -22,10 +25,10 @@
     group: "{{ backup_user }}"
     mode: "0700"
 
-- name: Planifier la purge automatique des sauvegardes de plus de 7 jours
+- name: Planifier la purge automatique des snapshots de plus de 7 jours
   ansible.builtin.cron:
-    name: "Purge des anciennes sauvegardes web01"
+    name: "Purge des anciens snapshots web01"
     minute: "30"
     hour: "3"
     user: "{{ backup_user }}"
-    job: "find {{ backup_dir }} -type f -name 'web01-*.tar.gz' -mtime +{{ backup_retention_days }} -delete"
+    job: "find {{ backup_dir }}/snapshots -maxdepth 1 -mindepth 1 -type d -mtime +{{ backup_retention_days }} -exec rm -rf {} +"
