@@ -1,42 +1,79 @@
 ---
-- name: Restauration de la dernière sauvegarde sur web01
-  hosts: web
+- name: Restauration d'un snapshot choisi (site web + base de données)
+  hosts: "{{ target_web | default('web01') }}"
   become: true
   vars:
+    restore_date: ""
+    restore_db: true
     restore_tmp_dir: "/tmp/sae502_restore"
   tasks:
-    - name: Créer le dossier temporaire de restauration
+    - name: Lister les dates de sauvegardes disponibles sur bkp01
+      ansible.builtin.command: "ls -1 {{ backup_dir }}/snapshots"
+      delegate_to: bkp01
+      register: available_snapshots
+      changed_when: false
+
+    - name: Afficher les snapshots disponibles et vérifier que restore_date est renseigné
+      ansible.builtin.assert:
+        that:
+          - restore_date | length > 0
+          - restore_date in available_snapshots.stdout_lines or restore_date == 'latest'
+        fail_msg: |
+          Précisez une date valide avec -e "restore_date=YYYY-MM-DD_HH-MM-SS" (ou "latest").
+          Dates disponibles sur bkp01 :
+          {{ available_snapshots.stdout_lines | join(', ') }}
+
+    - name: Résoudre le chemin source du snapshot sur bkp01
+      ansible.builtin.set_fact:
+        snapshot_src_path: "{{ backup_dir }}/latest"
+      when: restore_date == 'latest'
+
+    - name: Résoudre le chemin daté du snapshot sur bkp01
+      ansible.builtin.set_fact:
+        snapshot_src_path: "{{ backup_dir }}/snapshots/{{ restore_date }}"
+      when: restore_date != 'latest'
+
+    - name: Créer le dossier temporaire de restauration sur la cible
       ansible.builtin.file:
         path: "{{ restore_tmp_dir }}"
         state: directory
         mode: "0700"
 
-    - name: Récupérer le nom de la dernière archive sur bkp01
-      ansible.builtin.command: >
-        ssh -i /root/.ssh/id_bkp -o StrictHostKeyChecking=no
-        {{ backup_user }}@{{ backup_host }}
-        "ls -1t {{ backup_dir }}/web01-*.tar.gz | head -n 1"
-      register: latest_archive
-      changed_when: false
+    - name: Rapatrier le snapshot depuis bkp01 vers le contrôleur
+      ansible.builtin.synchronize:
+        mode: pull
+        src: "{{ snapshot_src_path }}/"
+        dest: "/tmp/ansible_pull_restore/"
+      delegate_to: bkp01
 
-    - name: Télécharger la dernière archive depuis bkp01
-      ansible.builtin.command: >
-        rsync -az -e "ssh -i /root/.ssh/id_bkp -o StrictHostKeyChecking=no"
-        {{ backup_user }}@{{ backup_host }}:{{ latest_archive.stdout }}
-        {{ restore_tmp_dir }}/latest.tar.gz
+    - name: Déployer les fichiers web restaurés sur {{ inventory_hostname }}
+      ansible.posix.synchronize:
+        mode: push
+        src: "/tmp/ansible_pull_restore/www/"
+        dest: "{{ nginx_site_dir }}/"
+        delete: true
+
+    - name: Restaurer la configuration Nginx sur {{ inventory_hostname }}
+      ansible.builtin.copy:
+        src: "/tmp/ansible_pull_restore/nginx/sae502.conf"
+        dest: "/etc/nginx/sites-available/sae502.conf"
+        mode: "0644"
+
+    - name: Restaurer la base de données MariaDB sur db01 (si restore_db=true)
+      ansible.builtin.shell: |
+        mariadb -h "{{ db_host }}" -u "{{ db_user }}" -p'{{ db_password }}' "{{ db_name }}" < /tmp/ansible_pull_restore/db/sae502_db.sql
+      delegate_to: db01
+      when: restore_db | bool
+
+    - name: Recharger Nginx et PHP-FPM sur {{ inventory_hostname }}
+      ansible.builtin.shell: |
+        for svc in /etc/init.d/php*-fpm; do
+          [ -x "$svc" ] && service "$(basename "$svc")" restart
+        done
+        nginx -t && (service nginx reload || service nginx start)
       changed_when: true
 
-    - name: Extraire l'archive dans le répertoire web
-      ansible.builtin.unarchive:
-        src: "{{ restore_tmp_dir }}/latest.tar.gz"
-        dest: "/"
-        remote_src: true
-
-    - name: Tester la configuration Nginx et recharger le service
-      ansible.builtin.shell: nginx -t && service nginx reload
-      changed_when: true
-
-    - name: Nettoyer le dossier temporaire
+    - name: Nettoyer les fichiers temporaires de restauration
       ansible.builtin.file:
         path: "{{ restore_tmp_dir }}"
         state: absent
