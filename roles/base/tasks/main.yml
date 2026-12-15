@@ -55,7 +55,9 @@
 
 - name: Démarrer/recharger SSH, rsyslog et Fail2ban
   ansible.builtin.shell: |
+    touch /var/log/auth.log
     service rsyslog restart || service rsyslog start
     service ssh reload || service ssh start
+    rm -f /run/fail2ban/fail2ban.sock /run/fail2ban/fail2ban.pid
     service fail2ban restart || service fail2ban start
   changed_when: false

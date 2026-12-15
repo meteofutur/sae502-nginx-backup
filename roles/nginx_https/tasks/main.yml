@@ -15,6 +15,7 @@
 
 - name: Démarrer ou recharger PHP-FPM
   ansible.builtin.shell: |
+    mkdir -p /run/php
     for svc in /etc/init.d/php*-fpm; do
       [ -x "$svc" ] && service "$(basename "$svc")" restart
     done
@@ -62,5 +63,5 @@
     state: absent
 
 - name: Vérifier la configuration et démarrer/recharger Nginx
-  ansible.builtin.shell: nginx -t && (service nginx reload || service nginx start)
+  ansible.builtin.shell: nginx -t && (service nginx restart || service nginx start)
   changed_when: true

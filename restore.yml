@@ -5,7 +5,6 @@
   vars:
     restore_date: ""
     restore_db: true
-    restore_tmp_dir: "/tmp/sae502_restore"
   tasks:
     - name: Lister les dates de sauvegardes disponibles sur bkp01
       ansible.builtin.command: "ls -1 {{ backup_dir }}/snapshots"
@@ -33,18 +32,32 @@
         snapshot_src_path: "{{ backup_dir }}/snapshots/{{ restore_date }}"
       when: restore_date != 'latest'
 
-    - name: Créer le dossier temporaire de restauration sur la cible
+    - name: Créer le dossier temporaire de restauration sur le contrôleur
       ansible.builtin.file:
-        path: "{{ restore_tmp_dir }}"
+        path: "/tmp/ansible_pull_restore"
         state: directory
         mode: "0700"
+      delegate_to: localhost
+      become: false
 
     - name: Rapatrier le snapshot depuis bkp01 vers le contrôleur
-      ansible.builtin.synchronize:
-        mode: pull
-        src: "{{ snapshot_src_path }}/"
-        dest: "/tmp/ansible_pull_restore/"
-      delegate_to: bkp01
+      ansible.builtin.command: >
+        rsync -a --delete
+        -e "ssh -o StrictHostKeyChecking=no"
+        --rsync-path="sudo rsync"
+        user-ansible@{{ hostvars['bkp01']['ansible_host'] }}:{{ snapshot_src_path }}/
+        /tmp/ansible_pull_restore/
+      delegate_to: localhost
+      become: false
+      changed_when: true
+
+    - name: Créer le répertoire cible du site web sur {{ inventory_hostname }}
+      ansible.builtin.file:
+        path: "{{ nginx_site_dir }}"
+        state: directory
+        owner: www-data
+        group: www-data
+        mode: "0755"
 
     - name: Déployer les fichiers web restaurés sur {{ inventory_hostname }}
       ansible.posix.synchronize:
@@ -53,27 +66,46 @@
         dest: "{{ nginx_site_dir }}/"
         delete: true
 
+    - name: Rétablir les droits www-data sur {{ nginx_site_dir }}
+      ansible.builtin.file:
+        path: "{{ nginx_site_dir }}"
+        owner: www-data
+        group: www-data
+        recurse: true
+
     - name: Restaurer la configuration Nginx sur {{ inventory_hostname }}
       ansible.builtin.copy:
         src: "/tmp/ansible_pull_restore/nginx/sae502.conf"
         dest: "/etc/nginx/sites-available/sae502.conf"
         mode: "0644"
 
+    - name: Copier le dump SQL vers db01 (si restore_db=true)
+      ansible.builtin.copy:
+        src: "/tmp/ansible_pull_restore/db/sae502_db.sql"
+        dest: "/tmp/sae502_restore.sql"
+        mode: "0600"
+      delegate_to: db01
+      when: restore_db | bool
+
     - name: Restaurer la base de données MariaDB sur db01 (si restore_db=true)
       ansible.builtin.shell: |
-        mariadb -h "{{ db_host }}" -u "{{ db_user }}" -p'{{ db_password }}' "{{ db_name }}" < /tmp/ansible_pull_restore/db/sae502_db.sql
+        mariadb "{{ db_name }}" < /tmp/sae502_restore.sql
+        rm -f /tmp/sae502_restore.sql
       delegate_to: db01
       when: restore_db | bool
 
     - name: Recharger Nginx et PHP-FPM sur {{ inventory_hostname }}
       ansible.builtin.shell: |
+        mkdir -p /run/php
         for svc in /etc/init.d/php*-fpm; do
           [ -x "$svc" ] && service "$(basename "$svc")" restart
         done
-        nginx -t && (service nginx reload || service nginx start)
+        nginx -t && (service nginx restart || service nginx start)
       changed_when: true
 
-    - name: Nettoyer les fichiers temporaires de restauration
+    - name: Nettoyer les fichiers temporaires sur le contrôleur
       ansible.builtin.file:
-        path: "{{ restore_tmp_dir }}"
+        path: "/tmp/ansible_pull_restore"
         state: absent
+      delegate_to: localhost
+      become: false
