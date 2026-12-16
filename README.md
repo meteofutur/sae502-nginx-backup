@@ -1,12 +1,12 @@
 # SAÉ 5.02 — Hébergement Web Dynamique HTTPS, Sauvegarde Incrémentale & PRA
 
-Automatisation complète de bout en bout (Infrastructure as Code) avec **Ansible** et **Docker** : déploiement d'une application web **PHP/MariaDB** derrière **Nginx en HTTPS**, protection active contre le brute-force (**Fail2ban**), **sauvegardes incrémentales horodatées** (`rsync --link-dest` + `mysqldump`), et **restauration à une date choisie** validée sur **conteneur jetable**.
+Automatisation complète de bout en bout (Infrastructure as Code) avec **Ansible** et **Docker** : déploiement d'une application web **PHP/MariaDB** derrière **Nginx en HTTPS**, protection active contre le brute-force (**Fail2ban**), **sauvegardes incrémentales horodatées** (`rsync --link-dest` + `mysqldump`), et **restauration à une date choisie**.
 
 ---
 
 ## 1. Architecture de l'infrastructure
 
-L'environnement fonctionne sur un réseau bridge Docker isolé **`net_sae`** (`172.25.0.0/24`, passerelle `172.25.0.1`) regroupant **4 conteneurs permanents** basés sur `ubuntu:26.04` (ainsi qu'un **conteneur jetable** créé à la demande pour les tests de reprise) :
+L'environnement fonctionne sur un réseau bridge Docker isolé **`net_sae`** (`172.25.0.0/24`, passerelle `172.25.0.1`) regroupant **4 conteneurs permanents** basés sur `ubuntu:26.04` :
 
 | Conteneur | Adresse IP | Ports exposés | Rôle technique |
 | :--- | :--- | :--- | :--- |
@@ -14,7 +14,6 @@ L'environnement fonctionne sur un réseau bridge Docker isolé **`net_sae`** (`1
 | **`web01`** | `172.25.0.3` | `8080:80`, `8443:443` | Serveur Web **Nginx HTTPS** (certificat SSL auto-signé, redirection 301) + **PHP-FPM** + client de sauvegarde incrémentale + **Fail2ban**. |
 | **`bkp01`** | `172.25.0.4` | — | Serveur de stockage déporté (`/srv/backups/web01/snapshots/`), compte restreint `bkp-user`, purge cron > 7 jours + **Fail2ban**. |
 | **`db01`** | `172.25.0.5` | — | Serveur de base de données **MariaDB** (`sae502_db`) alimentant le journal d'exploitation web + **Fail2ban**. |
-| **`web-jetable`** *(éphémère)* | `172.25.0.6` | — | Conteneur temporaire créé puis détruit automatiquement par `tests/test_restore_disposable.sh` pour valider une restauration sans risque. |
 
 ---
 
@@ -49,8 +48,7 @@ sae502-nginx-backup/
 │       └── templates/
 │           └── backup.sh.j2                     # Script de sauvegarde incrémentale (mysqldump + rsync --link-dest)
 └── tests/
-    ├── check.sh                                 # Tests bout en bout (HTTP 301, HTTPS 200, BDD, Fail2ban, snapshot)
-    └── test_restore_disposable.sh               # Validation automatisée d'une restauration datée sur conteneur jetable
+    └── check.sh                                 # Tests bout en bout (HTTP 301, HTTPS 200, BDD, Fail2ban, snapshot)
 ```
 
 ---
@@ -67,9 +65,8 @@ sae502-nginx-backup/
 3. **Sauvegarde incrémentale par liens durs (`rsync --link-dest`) :**
    - Le script `/usr/local/bin/backup_web01.sh` réalise un dump cohérent de MariaDB (`mysqldump --single-transaction`), rassemble les fichiers web et la configuration Nginx, puis synchronise le tout vers `/srv/backups/web01/snapshots/<DATE>/` sur `bkp01` en référençant `--link-dest=/srv/backups/web01/latest`.
    - Les fichiers inchangés pointent vers le snapshot précédent via des **liens durs** (économie d'espace disque tout en conservant une arborescence complète par date).
-4. **Restauration à une date choisie & conteneur jetable :**
+4. **Restauration à une date choisie (PRA) :**
    - `restore.yml` liste les snapshots disponibles sur `bkp01` et restaure exactement la date passée via `-e "restore_date=YYYY-MM-DD_HH-MM-SS"` ou `-e "restore_date=latest"` (fichiers web, configuration Nginx et base MariaDB).
-   - `tests/test_restore_disposable.sh` démarre un conteneur éphémère **`web-jetable`**, y joue la restauration d'une date précise, contrôle le rendu HTTPS puis détruit automatiquement le conteneur.
 
 ---
 
@@ -111,7 +108,4 @@ ssh user-ansible@172.25.0.4 "ls -1 /srv/backups/web01/snapshots"
 
 # 3. Restaurer une date précise (ou "latest") sur web01 + db01
 ansible-playbook restore.yml --ask-vault-pass -e "restore_date=YYYY-MM-DD_HH-MM-SS"
-
-# 4. Tester une restauration sans risque dans un conteneur jetable (depuis la machine hôte)
-./tests/test_restore_disposable.sh YYYY-MM-DD_HH-MM-SS
 ```
