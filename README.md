@@ -22,14 +22,16 @@ L'environnement fonctionne sur un réseau bridge Docker isolé **`net_sae`** (`1
 
 ```text
 sae502-nginx-backup/
-├── .gitignore                                   # Exclusion des clés privées et mots de passe Vault
+├── .gitignore                                   # Exclusion des clés privées et fichiers temporaires
 ├── README.md                                    # Documentation générale du projet
 ├── ansible.cfg                                  # Configuration par défaut d'Ansible
-├── inventaire.ini                               # Inventaire des groupes [web], [db], [backup], [disposable]
+├── inventaire.ini                               # Inventaire des groupes [web], [db], [backup]
 ├── site.yml                                     # Playbook principal orchestrant les 5 rôles
 ├── restore.yml                                  # Playbook de restauration à une date choisie (web + BDD)
 ├── group_vars/
-│   └── all.yml                                  # Variables centralisées (réseau, BDD, HTTPS, rétention)
+│   └── all/
+│       ├── main.yml                             # Variables centralisées (réseau, BDD, HTTPS, rétention)
+│       └── vault.yml                            # Secrets chiffrés avec Ansible Vault (AES256)
 ├── roles/
 │   ├── base/
 │   │   └── tasks/main.yml                       # Paquets système, compte user-ansible (sudo), durcissement SSH, Fail2ban
@@ -56,18 +58,18 @@ sae502-nginx-backup/
 ## 3. Fonctionnalités clés & choix techniques
 
 1. **Application Web 3-tiers (`web01` + `db01`) :**
-   * Nginx sert une application PHP dynamique (`index.php`) permettant de consulter, ajouter et supprimer des événements enregistrés en temps réel dans MariaDB (`db01`).
-   * Tout trafic HTTP (`80`) est redirigé en `301` vers HTTPS (`443`) avec un certificat SSL auto-signé généré de manière idempotente (`creates`).
+   - Nginx sert une application PHP dynamique (`index.php`) permettant de consulter, ajouter et supprimer des événements enregistrés en temps réel dans MariaDB (`db01`).
+   - Tout trafic HTTP (`80`) est redirigé en `301` vers HTTPS (`443`) avec un certificat SSL auto-signé généré de manière idempotente (`creates`).
 2. **Sécurité & Fail2ban adapté aux conteneurs Docker :**
-   * Administration via le compte `user-ansible` (clé Ed25519 + `sudo`), accès direct `root` et authentification par mot de passe désactivés.
-   * Secrets chiffrés avec `ansible-vault`.
-   * **Fail2ban** déployé sur `web01`, `db01` et `bkp01` avec `rsyslog`, `backend = polling` et `banaction = hostsdeny` pour protéger SSH sans dépendre de `systemd`.
+   - Administration via le compte `user-ansible` (clé Ed25519 + `sudo`), accès direct `root` et authentification par mot de passe désactivés.
+   - Secrets chiffrés en AES256 avec `ansible-vault` (`group_vars/all/vault.yml`).
+   - **Fail2ban** déployé sur `web01`, `db01` et `bkp01` avec surveillance directe de `/var/log/auth.log` (`backend = polling` et `banaction = hostsdeny`) pour protéger SSH sans dépendre de `systemd`.
 3. **Sauvegarde incrémentale par liens durs (`rsync --link-dest`) :**
-   * Le script `/usr/local/bin/backup_web01.sh` réalise un dump cohérent de MariaDB (`mysqldump --single-transaction`), rassemble les fichiers web et la configuration Nginx, puis synchronise le tout vers `/srv/backups/web01/snapshots/<DATE>/` sur `bkp01` en référençant `--link-dest=/srv/backups/web01/latest`.
-   * Les fichiers inchangés pointent vers le snapshot précédent via des **liens durs** (économie d'espace disque tout en conservant une arborescence complète par date).
+   - Le script `/usr/local/bin/backup_web01.sh` réalise un dump cohérent de MariaDB (`mysqldump --single-transaction`), rassemble les fichiers web et la configuration Nginx, puis synchronise le tout vers `/srv/backups/web01/snapshots/<DATE>/` sur `bkp01` en référençant `--link-dest=/srv/backups/web01/latest`.
+   - Les fichiers inchangés pointent vers le snapshot précédent via des **liens durs** (économie d'espace disque tout en conservant une arborescence complète par date).
 4. **Restauration à une date choisie & conteneur jetable :**
-   * `restore.yml` liste les snapshots disponibles sur `bkp01` et restaure exactement la date passée via `-e "restore_date=YYYY-MM-DD_HH-MM-SS"` (fichiers web, configuration Nginx et base MariaDB).
-   * `tests/test_restore_disposable.sh` démarre un conteneur éphémère **`web-jetable`**, y joue la restauration d'une date précise, contrôle le rendu HTTPS puis détruit automatiquement le conteneur.
+   - `restore.yml` liste les snapshots disponibles sur `bkp01` et restaure exactement la date passée via `-e "restore_date=YYYY-MM-DD_HH-MM-SS"` ou `-e "restore_date=latest"` (fichiers web, configuration Nginx et base MariaDB).
+   - `tests/test_restore_disposable.sh` démarre un conteneur éphémère **`web-jetable`**, y joue la restauration d'une date précise, contrôle le rendu HTTPS puis détruit automatiquement le conteneur.
 
 ---
 
@@ -107,8 +109,8 @@ ssh user-ansible@172.25.0.3 "sudo /usr/local/bin/backup_web01.sh"
 # 2. Lister les dates de snapshots disponibles sur bkp01
 ssh user-ansible@172.25.0.4 "ls -1 /srv/backups/web01/snapshots"
 
-# 3. Restaurer une date précise sur web01 + db01
-ansible-playbook restore.yml -e "restore_date=YYYY-MM-DD_HH-MM-SS"
+# 3. Restaurer une date précise (ou "latest") sur web01 + db01
+ansible-playbook restore.yml --ask-vault-pass -e "restore_date=YYYY-MM-DD_HH-MM-SS"
 
 # 4. Tester une restauration sans risque dans un conteneur jetable (depuis la machine hôte)
 ./tests/test_restore_disposable.sh YYYY-MM-DD_HH-MM-SS
